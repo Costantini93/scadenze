@@ -27,6 +27,7 @@
   --late:#d93636; --soon:#d9791a; --near:#b8900a; --ok:#1f9d6b;
 }
 *{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
 html{color-scheme:dark}
 :root[data-theme=light]{color-scheme:light}
 body{background:var(--bg);color:var(--text);font:15px/1.5 var(--sans);min-height:100vh;
@@ -153,7 +154,7 @@ body{-webkit-tap-highlight-color:transparent}
   .meta{font-size:12.5px}
   .search input{padding:13px 14px 13px 40px}
   .mobile-cats .cat{min-height:40px}
-  .mobile-cats{margin-inline:calc(-1 * max(16px,env(safe-area-inset-left)));padding-inline:max(16px,env(safe-area-inset-left));scroll-snap-type:x proximity}
+  .mobile-cats{margin-inline:calc(-1 * max(16px,env(safe-area-inset-left)));padding-inline:max(16px,env(safe-area-inset-left));scroll-snap-type:x proximity;scroll-padding-inline:max(16px,env(safe-area-inset-left))}
   .mobile-cats .cat{scroll-snap-align:start}
   /* dialog becomes a bottom sheet */
   dialog{width:100%;max-width:none;margin:auto 0 0;border-radius:24px 24px 0 0;border-bottom:0;max-height:92dvh;overflow:auto;overscroll-behavior:contain}
@@ -172,8 +173,10 @@ body{-webkit-tap-highlight-color:transparent}
   h2.grp{margin-top:20px}
 }
 @keyframes sheet{from{translate:0 100%}}
+main{min-width:0}
+html,body{overflow-x:hidden}
 @media(max-width:820px){
-  .app{grid-template-columns:1fr;gap:0}
+  .app{grid-template-columns:minmax(0,1fr);gap:0}
   aside{position:static;margin-bottom:18px}
   nav,.side-foot{display:none}
   .brand{margin-bottom:0}
@@ -234,11 +237,12 @@ body{-webkit-tap-highlight-color:transparent}
 <dialog id="dlg">
   <form id="form" method="dialog">
     <h2 id="dtitle">Nuova scadenza</h2>
-    <label>Nome<input id="f-title" required maxlength="80" placeholder="Es. Bollo, Assicurazione, Revisione"></label>
     <div>
       <div style="font-size:13px;color:var(--mute);font-weight:500;margin-bottom:6px" id="catlbl">Categoria</div>
       <div class="chips" id="f-cats" role="radiogroup" aria-labelledby="catlbl"></div>
     </div>
+    <label>Cosa scade?<select id="f-preset" required></select></label>
+    <label id="titlebox" hidden>Nome<input id="f-title" maxlength="80" placeholder="Scrivi il nome della scadenza"></label>
     <div class="two">
       <label>Data di scadenza<input id="f-date" type="date" required></label>
       <label>Si ripete<select id="f-rep">
@@ -402,15 +406,49 @@ document.documentElement.dataset.theme=localStorage.getItem('scadenze.theme')||(
 const dlg=$('#dlg');
 $('#f-cats').innerHTML=CATS.map(c=>`<label style="--c:${c.c}"><input type="radio" name="cat" value="${c.id}"><span>${c.name}</span></label>`).join('');
 let delArmed=false;
+/* scadenze preimpostate per categoria: [nome, ripetizione in mesi] */
+const PRESETS={
+  moto:[['Bollo',12],['Assicurazione',12],['Revisione',24],['Tagliando',12],['Cambio olio',12],['Cambio gomme',24],['Controllo catena',12],['Batteria',36],['Sostituzione casco',60]],
+  auto:[['Bollo',12],['Assicurazione',12],['Revisione',24],['Tagliando',12],['Cambio gomme stagionale',6],['Controllo freni',12],['Permesso ZTL / parcheggio',12]],
+  doc:[['Carta d’identità',120],['Passaporto',120],['Patente',120],['Tessera sanitaria',72],['Permesso di soggiorno',0],['Certificato medico sportivo',12],['Firma digitale / SPID',36]],
+  casa:[['Affitto',1],['Bolletta luce',1],['Bolletta gas',1],['Bolletta acqua',1],['Internet e telefono',1],['Condominio',3],['IMU',6],['TARI',12],['Manutenzione caldaia',12],['Assicurazione casa',12],['Canone Rai',12]],
+  salute:[['Visita dentista',6],['Visita medica di controllo',12],['Analisi del sangue',12],['Visita oculistica',12],['Vaccino',12],['Certificato medico sportivo',12]],
+  soldi:[['Dichiarazione dei redditi',12],['Rata del mutuo',1],['Rata del prestito',1],['Abbonamento (streaming, app…)',1],['Abbonamento palestra',12],['Carta di credito',48],['F24 / imposte',12]],
+  altro:[['Abbonamento',12],['Garanzia prodotto',24],['Dominio sito web',12],['Contratto telefonico',24],['Compleanno',12]]
+};
+const CUSTOM='__custom';
+function fillPresets(catId,selected){
+  const list=PRESETS[catId]||[];
+  $('#f-preset').innerHTML=`<option value="" disabled ${selected?'':'selected'}>Scegli una scadenza…</option>`+
+    list.map(([n])=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')+`<option value="${CUSTOM}">Altro (scrivi tu)…</option>`;
+  if(selected)$('#f-preset').value=selected;
+  syncTitle();
+}
+function syncTitle(){
+  const custom=$('#f-preset').value===CUSTOM;
+  $('#titlebox').hidden=!custom;$('#f-title').required=custom;
+}
+$('#f-cats').addEventListener('change',e=>{
+  fillPresets(e.target.value);$('#f-title').value='';
+});
+$('#f-preset').addEventListener('change',()=>{
+  const v=$('#f-preset').value;syncTitle();
+  if(v===CUSTOM){$('#f-title').focus();return}
+  const c=document.querySelector('#f-cats input:checked').value;
+  const p=(PRESETS[c]||[]).find(x=>x[0]===v);if(p)$('#f-rep').value=p[1];
+});
 function openDlg(it){
   editId=it?.id||null;delArmed=false;
   $('#dtitle').textContent=it?'Modifica scadenza':'Nuova scadenza';
-  $('#f-title').value=it?.title||'';
-  document.querySelector(`#f-cats input[value="${it?.cat||(filter!=='all'?filter:'moto')}"]`).checked=true;
+  const c=it?.cat||(filter!=='all'?filter:'moto');
+  document.querySelector(`#f-cats input[value="${c}"]`).checked=true;
+  const known=it&&(PRESETS[c]||[]).some(p=>p[0]===it.title);
+  fillPresets(c,it?(known?it.title:CUSTOM):'');
+  $('#f-title').value=it&&!known?it.title:'';
   $('#f-date').value=it?.date||addMonths(iso(today()),1);
   $('#f-rep').value=it?.rep||0;$('#f-ref').value=it?.ref||'';$('#f-note').value=it?.note||'';
   const d=$('#del');d.hidden=!it;d.textContent='Elimina';
-  dlg.showModal();$('#f-title').focus();
+  dlg.showModal();
 }
 $('#cancel').onclick=()=>dlg.close();
 dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
@@ -421,7 +459,8 @@ $('#del').onclick=()=>{
 };
 $('#form').onsubmit=e=>{
   e.preventDefault();
-  const data={title:$('#f-title').value.trim(),cat:document.querySelector('#f-cats input:checked')?.value||'altro',
+  const pv=$('#f-preset').value;
+  const data={title:(pv===CUSTOM?$('#f-title').value:pv).trim(),cat:document.querySelector('#f-cats input:checked')?.value||'altro',
     date:$('#f-date').value,rep:+$('#f-rep').value,ref:$('#f-ref').value.trim(),note:$('#f-note').value.trim()};
   if(!data.title||!data.date)return;
   if(editId){Object.assign(items.find(x=>x.id===editId),data)}else items.push({id:uid(),done:false,...data});
