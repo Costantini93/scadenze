@@ -70,6 +70,13 @@ h1 em{font-style:italic;color:var(--accent)}
 .search input{width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 14px 11px 40px}
 .search svg{position:absolute;left:14px;top:50%;translate:0 -50%;width:16px;height:16px;stroke:var(--faint);fill:none;stroke-width:2.2;stroke-linecap:round}
 .mobile-cats{display:none}
+.alert{display:flex;align-items:center;gap:14px;background:color-mix(in srgb,var(--soon) 12%,var(--card));border:1px solid color-mix(in srgb,var(--soon) 45%,var(--line));border-radius:var(--r);padding:14px 16px;margin-bottom:14px}
+.alert.late{background:color-mix(in srgb,var(--late) 12%,var(--card));border-color:color-mix(in srgb,var(--late) 45%,var(--line))}
+.alert p{flex:1;font-size:14px;min-width:0}
+.alert p b{display:block;font-size:15px}
+.alert p span{color:var(--mute)}
+.alert .btn{padding:9px 14px;font-size:14px;white-space:nowrap}
+@media(max-width:560px){.alert{flex-direction:column;align-items:stretch;gap:10px}.alert .btn{justify-content:center;min-height:44px}}
 /* list */
 h2.grp{font-size:12px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);margin:26px 0 10px}
 .list{display:flex;flex-direction:column;gap:10px}
@@ -200,6 +207,7 @@ html,body{overflow-x:hidden}
     <nav id="cats" aria-label="Categorie"></nav>
     <div class="side-foot">
       <button class="link" id="theme">Cambia tema</button>
+      <button class="link" id="cal">Avvisi nel calendario</button>
       <button class="link" id="export">Esporta backup</button>
       <button class="link" id="import">Importa backup</button>
       <input type="file" id="file" accept="application/json" hidden>
@@ -215,6 +223,7 @@ html,body{overflow-x:hidden}
       <button class="btn" id="add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">Aggiungi scadenza</span></button>
     </header>
 
+    <div id="alert"></div>
     <div class="stats" id="stats"></div>
     <div class="mobile-cats" id="mcats"></div>
     <div class="tools">
@@ -227,6 +236,7 @@ html,body{overflow-x:hidden}
     <div id="out"></div>
     <p class="sub" style="margin-top:40px;font-size:12px;color:var(--faint)">I dati restano salvati solo in questo browser, su questo dispositivo. Usa “Esporta backup” per non perderli.</p>
     <div class="mobile-cats" style="margin-top:10px">
+      <button class="cat" id="mcal">Avvisi nel calendario</button>
       <button class="cat" id="mexport">Esporta backup</button>
       <button class="cat" id="mimport">Importa backup</button>
       <button class="cat" id="mtheme">Cambia tema</button>
@@ -250,6 +260,11 @@ html,body{overflow-x:hidden}
         <option value="6">Ogni 6 mesi</option><option value="12">Ogni anno</option><option value="24">Ogni 2 anni</option><option value="60">Ogni 5 anni</option>
       </select></label>
     </div>
+    <label>Avvisami prima<select id="f-alert">
+      <option value="0">Solo il giorno stesso</option><option value="1">1 giorno prima</option><option value="3">3 giorni prima</option>
+      <option value="7">7 giorni prima</option><option value="15">15 giorni prima</option><option value="30">30 giorni prima</option>
+      <option value="60">60 giorni prima</option><option value="90">90 giorni prima</option>
+    </select></label>
     <label>Riferimento<input id="f-ref" maxlength="60" placeholder="Es. Ducati Monster, Patente, Mario"></label>
     <label>Note<textarea id="f-note" maxlength="400" placeholder="Numero polizza, importo, dove rinnovare…"></textarea></label>
     <div class="fbtn">
@@ -319,6 +334,8 @@ function render(){
     <div class="stat late"><b>${late}</b><span>Scadute</span></div>
     <div class="stat soon"><b>${soon}</b><span>Nei prossimi 30 giorni</span></div>
     <div class="stat"><b>${act.length}</b><span>Totale attive</span></div>`;
+  const due=act.filter(i=>daysTo(i.date)<=(i.alert??15)).sort((a,b)=>a.date.localeCompare(b.date));
+  $('#alert').innerHTML=due.length?`<div class="alert ${late?'late':''}" role="status"><p><b>${due.length} ${due.length===1?'scadenza in arrivo':'scadenze in arrivo'}${late?' (alcune già scadute)':''}</b><span>${due.slice(0,3).map(i=>esc(i.title)).join(', ')}${due.length>3?` e altre ${due.length-3}`:''}</span></p><button class="btn" data-a="cal">Ricevi avvisi</button></div>`:'';
   $('#sub').textContent=late?`Hai ${late} ${late===1?'scadenza':'scadenze'} da sistemare subito.`:soon?`Niente di scaduto. ${soon} in arrivo questo mese.`:act.length?'Tutto sotto controllo.':'Inizia aggiungendo la tua prima scadenza.';
 
   const q=query.trim().toLowerCase();
@@ -369,6 +386,7 @@ document.addEventListener('click',e=>{
   const f=e.target.closest('[data-f]');if(f){filter=f.dataset.f;render();return}
   const a=e.target.closest('[data-a]');if(!a)return;
   const act=a.dataset.a,el=a.closest('.item'),it=el&&items.find(x=>x.id===el.dataset.id);
+  if(act==='cal'){doCalendar();return}
   if(act==='new')openDlg();
   if(act==='demo')demo();
   if(act==='edit'&&it)openDlg(it);
@@ -389,6 +407,32 @@ function doExport(){
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`scadenze-${iso(today())}.json`;a.click();URL.revokeObjectURL(a.href);
 }
 $('#export').onclick=$('#mexport').onclick=doExport;
+/* calendario (.ics): il telefono manda le notifiche anche ad app chiusa */
+function doCalendar(){
+  const act=items.filter(i=>!i.done);
+  if(!act.length){toast('Non ci sono scadenze attive da aggiungere');return}
+  const ics=s=>String(s).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n');
+  const fold=l=>{let o='';while(l.length>73){o+=l.slice(0,73)+'\r\n ';l=l.slice(73)}return o+l};
+  const d8=s=>s.replace(/-/g,'');
+  const stamp=new Date().toISOString().replace(/[-:]|\.\d{3}/g,'');
+  const alarm=(t,txt)=>['BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${ics(txt)}`,`TRIGGER:${t}`,'END:VALARM'];
+  const L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Scadenze//IT','CALSCALE:GREGORIAN','X-WR-CALNAME:Scadenze'];
+  act.forEach(i=>{
+    const end=parse(i.date);end.setDate(end.getDate()+1);
+    L.push('BEGIN:VEVENT',`UID:${i.id}@scadenze`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${d8(i.date)}`,`DTEND;VALUE=DATE:${d8(iso(end))}`,
+      `SUMMARY:${ics(i.title+(i.ref?' – '+i.ref:''))}`);
+    if(i.note)L.push(`DESCRIPTION:${ics(i.note)}`);
+    if(i.rep)L.push(`RRULE:FREQ=MONTHLY;INTERVAL=${i.rep}`);
+    const n=i.alert??15;
+    if(n>0)L.push(...alarm(`-P${n-1}DT15H`,n===1?`Domani scade: ${i.title}`:`Tra ${n} giorni scade: ${i.title}`));
+    L.push(...alarm('PT9H',`Scade oggi: ${i.title}`),'END:VEVENT');
+  });
+  L.push('END:VCALENDAR');
+  const b=new Blob([L.map(fold).join('\r\n')+'\r\n'],{type:'text/calendar;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='scadenze.ics';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  toast('Apri il file scaricato per aggiungerle al calendario');
+}
+$('#cal').onclick=$('#mcal').onclick=doCalendar;
 $('#import').onclick=$('#mimport').onclick=()=>$('#file').click();
 $('#file').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
@@ -396,7 +440,7 @@ $('#file').onchange=async e=>{
     const j=JSON.parse(await f.text());if(!Array.isArray(j.items))throw 0;
     const snap=structuredClone(items),have=new Set(items.map(i=>i.id));
     const add=j.items.filter(i=>i&&i.title&&/^\d{4}-\d\d-\d\d$/.test(i.date)&&!have.has(i.id))
-      .map(i=>({id:i.id||uid(),title:String(i.title).slice(0,80),cat:cat(i.cat).id,date:i.date,rep:+i.rep||0,ref:String(i.ref||'').slice(0,60),note:String(i.note||'').slice(0,400),done:!!i.done}));
+      .map(i=>({id:i.id||uid(),title:String(i.title).slice(0,80),cat:cat(i.cat).id,date:i.date,rep:+i.rep||0,alert:Number.isFinite(+i.alert)?+i.alert:15,ref:String(i.ref||'').slice(0,60),note:String(i.note||'').slice(0,400),done:!!i.done}));
     items.push(...add);save();render();toast(`Importate ${add.length} scadenze`,snap);
   }catch{toast('File non valido. Scegli un backup esportato da questa app.')}
 };
@@ -454,7 +498,8 @@ function openDlg(it){
   fillPresets(c,it?(known?it.title:CUSTOM):'');
   $('#f-title').value=it&&!known?it.title:'';
   $('#f-date').value=it?.date||addMonths(iso(today()),1);
-  $('#f-rep').value=it?.rep||0;dateTouched=!!it;$('#f-ref').value=it?.ref||'';$('#f-note').value=it?.note||'';
+  $('#f-rep').value=it?.rep||0;dateTouched=!!it;
+  $('#f-alert').value=String(it?.alert??localStorage.getItem('scadenze.alert')??15);$('#f-ref').value=it?.ref||'';$('#f-note').value=it?.note||'';
   const d=$('#del');d.hidden=!it;d.textContent='Elimina';
   dlg.showModal();
 }
@@ -469,8 +514,9 @@ $('#form').onsubmit=e=>{
   e.preventDefault();
   const pv=$('#f-preset').value;
   const data={title:(pv===CUSTOM?$('#f-title').value:pv).trim(),cat:document.querySelector('#f-cats input:checked')?.value||'altro',
-    date:$('#f-date').value,rep:+$('#f-rep').value,ref:$('#f-ref').value.trim(),note:$('#f-note').value.trim()};
+    date:$('#f-date').value,rep:+$('#f-rep').value,alert:+$('#f-alert').value,ref:$('#f-ref').value.trim(),note:$('#f-note').value.trim()};
   if(!data.title||!data.date)return;
+  localStorage.setItem('scadenze.alert',data.alert);
   if(editId){Object.assign(items.find(x=>x.id===editId),data)}else items.push({id:uid(),done:false,...data});
   save();dlg.close();render();
 };
