@@ -207,6 +207,8 @@ html,body{overflow-x:hidden}
     <nav id="cats" aria-label="Categorie"></nav>
     <div class="side-foot">
       <button class="link" id="theme">Cambia tema</button>
+      <button class="link" id="ms" hidden>Collega Outlook</button>
+      <button class="link" id="msoff" hidden>Scollega Outlook</button>
       <button class="link" id="cal">Avvisi nel calendario</button>
       <button class="link" id="export">Esporta backup</button>
       <button class="link" id="import">Importa backup</button>
@@ -236,6 +238,8 @@ html,body{overflow-x:hidden}
     <div id="out"></div>
     <p class="sub" style="margin-top:40px;font-size:12px;color:var(--faint)">I dati restano salvati solo in questo browser, su questo dispositivo. Usa “Esporta backup” per non perderli.</p>
     <div class="mobile-cats" style="margin-top:10px">
+      <button class="cat" id="mms" hidden>Collega Outlook</button>
+      <button class="cat" id="mmsoff" hidden>Scollega Outlook</button>
       <button class="cat" id="mcal">Avvisi nel calendario</button>
       <button class="cat" id="mexport">Esporta backup</button>
       <button class="cat" id="mimport">Importa backup</button>
@@ -335,7 +339,7 @@ function render(){
     <div class="stat soon"><b>${soon}</b><span>Nei prossimi 30 giorni</span></div>
     <div class="stat"><b>${act.length}</b><span>Totale attive</span></div>`;
   const due=act.filter(i=>daysTo(i.date)<=(i.alert??15)).sort((a,b)=>a.date.localeCompare(b.date));
-  $('#alert').innerHTML=due.length?`<div class="alert ${late?'late':''}" role="status"><p><b>${due.length} ${due.length===1?'scadenza in arrivo':'scadenze in arrivo'}${late?' (alcune già scadute)':''}</b><span>${due.slice(0,3).map(i=>esc(i.title)).join(', ')}${due.length>3?` e altre ${due.length-3}`:''}</span></p><button class="btn" data-a="cal">Ricevi avvisi</button></div>`:'';
+  $('#alert').innerHTML=due.length?`<div class="alert ${late?'late':''}" role="status"><p><b>${due.length} ${due.length===1?'scadenza in arrivo':'scadenze in arrivo'}${late?' (alcune già scadute)':''}</b><span>${due.slice(0,3).map(i=>esc(i.title)).join(', ')}${due.length>3?` e altre ${due.length-3}`:''}</span></p>${msConnected()?'':'<button class="btn" data-a="cal">Ricevi avvisi</button>'}</div>`:'';
   $('#sub').textContent=late?`Hai ${late} ${late===1?'scadenza':'scadenze'} da sistemare subito.`:soon?`Niente di scaduto. ${soon} in arrivo questo mese.`:act.length?'Tutto sotto controllo.':'Inizia aggiungendo la tua prima scadenza.';
 
   const q=query.trim().toLowerCase();
@@ -379,7 +383,7 @@ function toast(msg,snap){
   lastSnap=snap;$('#tmsg').textContent=msg;$('#undo').hidden=!snap;$('#toast').hidden=false;
   clearTimeout(toastT);toastT=setTimeout(()=>$('#toast').hidden=true,6000);
 }
-$('#undo').onclick=()=>{if(lastSnap){items=lastSnap;lastSnap=null;save();render()}$('#toast').hidden=true};
+$('#undo').onclick=()=>{const had=!!lastSnap;if(lastSnap){items=lastSnap;lastSnap=null;save();render()}$('#toast').hidden=true;if(had)syncAll(true)};
 
 /* actions */
 document.addEventListener('click',e=>{
@@ -394,9 +398,9 @@ document.addEventListener('click',e=>{
     const snap=structuredClone(items);
     if(it.rep){let d=addMonths(it.date,it.rep);while(daysTo(d)<0)d=addMonths(d,it.rep);it.date=d;toast(`“${it.title}” rinnovata al ${fmt(d)}`,snap)}
     else{it.done=true;toast(`“${it.title}” completata`,snap)}
-    save();render();
+    save();render();pushItem(it);
   }
-  if(act==='reopen'&&it){it.done=false;save();render()}
+  if(act==='reopen'&&it){it.done=false;save();render();pushItem(it)}
 });
 $('#add').onclick=()=>openDlg();
 $('#q').oninput=e=>{query=e.target.value;render()};
@@ -433,6 +437,88 @@ function doCalendar(){
   toast('Apri il file scaricato per aggiungerle al calendario');
 }
 $('#cal').onclick=$('#mcal').onclick=doCalendar;
+
+/* ===== Outlook (Microsoft Graph): sincronizzazione automatica =====
+   Serve un "Application (client) ID" registrato su Azure, vedi README. */
+const MS_CLIENT_ID='';
+const MS={auth:'https://login.microsoftonline.com/common/oauth2/v2.0',graph:'https://graph.microsoft.com/v1.0',
+  scope:'Calendars.ReadWrite offline_access',redirect:location.origin+location.pathname,key:'scadenze.ms'};
+const msTok=()=>{try{return JSON.parse(localStorage.getItem(MS.key))}catch{return null}};
+function msConnected(){return !!(MS_CLIENT_ID&&msTok()?.refresh)}
+const b64u=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const rnd=n=>b64u(crypto.getRandomValues(new Uint8Array(n)));
+async function msLogin(){
+  const ver=rnd(48),state=rnd(16);
+  const chal=b64u(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(ver)));
+  sessionStorage.setItem('scadenze.pkce',JSON.stringify({ver,state}));
+  location.assign(`${MS.auth}/authorize?`+new URLSearchParams({client_id:MS_CLIENT_ID,response_type:'code',redirect_uri:MS.redirect,
+    response_mode:'query',scope:MS.scope,state,code_challenge:chal,code_challenge_method:'S256',prompt:'select_account'}));
+}
+async function msToken(body){
+  const r=await fetch(`${MS.auth}/token`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({client_id:MS_CLIENT_ID,scope:MS.scope,...body})});
+  const j=await r.json();if(!r.ok)throw new Error('AUTH');
+  localStorage.setItem(MS.key,JSON.stringify({access:j.access_token,refresh:j.refresh_token||msTok()?.refresh,exp:Date.now()+j.expires_in*1000}));
+}
+async function msHandleRedirect(){
+  const p=new URLSearchParams(location.search);if(!MS_CLIENT_ID||!(p.get('code')||p.get('error')))return;
+  const saved=JSON.parse(sessionStorage.getItem('scadenze.pkce')||'null');sessionStorage.removeItem('scadenze.pkce');
+  history.replaceState({},'',MS.redirect);
+  if(!p.get('code')||!saved||saved.state!==p.get('state')){toast('Collegamento a Outlook annullato');return}
+  try{await msToken({grant_type:'authorization_code',code:p.get('code'),redirect_uri:MS.redirect,code_verifier:saved.ver});
+    renderMs();render();toast('Outlook collegato. Sincronizzo le scadenze…');syncAll(true,true)}
+  catch{toast('Non sono riuscito a collegare Outlook. Riprova.')}
+}
+async function msAccess(){
+  const t=msTok();if(!t)throw new Error('AUTH');
+  if(t.exp>Date.now()+60000)return t.access;
+  await msToken({grant_type:'refresh_token',refresh_token:t.refresh});return msTok().access;
+}
+async function g(path,opt={}){
+  const r=await fetch(MS.graph+path,{...opt,headers:{Authorization:'Bearer '+await msAccess(),'Content-Type':'application/json'}});
+  if(r.status===401)throw new Error('AUTH');
+  return r;
+}
+function eventBody(it){
+  const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'Europe/Rome';
+  const end=parse(it.date);end.setDate(end.getDate()+1);
+  const n=it.alert??15;
+  return {subject:it.title+(it.ref?' – '+it.ref:''),body:{contentType:'text',content:it.note||''},isAllDay:true,showAs:'free',
+    start:{dateTime:`${it.date}T00:00:00`,timeZone:tz},end:{dateTime:`${iso(end)}T00:00:00`,timeZone:tz},
+    isReminderOn:true,reminderMinutesBeforeStart:n>0?n*1440-540:0,   // promemoria alle 9:00 di N giorni prima
+    recurrence:it.rep?{pattern:{type:'absoluteMonthly',interval:it.rep,dayOfMonth:parse(it.date).getDate()},range:{type:'noEnd',startDate:it.date}}:null};
+}
+async function upsert(it){
+  const body=JSON.stringify(eventBody(it));
+  if(it.evId){
+    const r=await g('/me/events/'+encodeURIComponent(it.evId),{method:'PATCH',body});
+    if(r.ok)return;if(r.status!==404)throw new Error('API');
+  }
+  const r=await g('/me/events',{method:'POST',body});if(!r.ok)throw new Error('API');
+  it.evId=(await r.json()).id;save();
+}
+async function dropEvent(evId){
+  if(!evId)return;const r=await g('/me/events/'+encodeURIComponent(evId),{method:'DELETE'});
+  if(!r.ok&&r.status!==404)throw new Error('API');
+}
+let msQ=Promise.resolve();
+const msEnqueue=f=>{if(!msConnected())return;msQ=msQ.then(f).catch(e=>{
+  if(e.message==='AUTH'){localStorage.removeItem(MS.key);renderMs();render();toast('Sessione Outlook scaduta. Ricollega Outlook dal menu.')}
+  else toast('Non sono riuscito ad aggiornare Outlook. Riprova più tardi.')})};
+function pushItem(it){msEnqueue(async()=>{
+  if(it.done){const id=it.evId;it.evId=undefined;save();await dropEvent(id)}else await upsert(it)})}
+function removeEvent(it){const id=it.evId;msEnqueue(()=>dropEvent(id))}
+function syncAll(silent,first){msEnqueue(async()=>{
+  for(const it of items.slice()){if(it.done){const id=it.evId;it.evId=undefined;await dropEvent(id)}else await upsert(it)}
+  save();if(!silent||first)toast('Outlook aggiornato')})}
+function renderMs(){
+  const on=!!MS_CLIENT_ID,c=msConnected();
+  [['#ms','#msoff'],['#mms','#mmsoff']].forEach(([a,b])=>{
+    $(a).hidden=!on;$(b).hidden=!c;$(a).textContent=c?'Sincronizza con Outlook':'Collega Outlook'});
+}
+$('#ms').onclick=$('#mms').onclick=()=>msConnected()?syncAll(false):msLogin();
+$('#msoff').onclick=$('#mmsoff').onclick=()=>{localStorage.removeItem(MS.key);renderMs();render();toast('Outlook scollegato. Gli eventi già creati restano nel calendario.')};
+renderMs();msHandleRedirect();
 $('#import').onclick=$('#mimport').onclick=()=>$('#file').click();
 $('#file').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
@@ -441,7 +527,7 @@ $('#file').onchange=async e=>{
     const snap=structuredClone(items),have=new Set(items.map(i=>i.id));
     const add=j.items.filter(i=>i&&i.title&&/^\d{4}-\d\d-\d\d$/.test(i.date)&&!have.has(i.id))
       .map(i=>({id:i.id||uid(),title:String(i.title).slice(0,80),cat:cat(i.cat).id,date:i.date,rep:+i.rep||0,alert:Number.isFinite(+i.alert)?+i.alert:15,ref:String(i.ref||'').slice(0,60),note:String(i.note||'').slice(0,400),done:!!i.done}));
-    items.push(...add);save();render();toast(`Importate ${add.length} scadenze`,snap);
+    items.push(...add);save();render();toast(`Importate ${add.length} scadenze`,snap);syncAll(true);
   }catch{toast('File non valido. Scegli un backup esportato da questa app.')}
 };
 document.documentElement.dataset.theme=localStorage.getItem('scadenze.theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');
@@ -508,7 +594,7 @@ dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
 $('#del').onclick=()=>{
   const it=items.find(x=>x.id===editId);if(!it)return;
   if(!delArmed){delArmed=true;$('#del').textContent=`Conferma: elimina “${it.title.slice(0,24)}”`;return}
-  const snap=structuredClone(items);items=items.filter(x=>x.id!==editId);save();dlg.close();render();toast(`“${it.title}” eliminata`,snap);
+  const snap=structuredClone(items);removeEvent(it);items=items.filter(x=>x.id!==editId);save();dlg.close();render();toast(`“${it.title}” eliminata`,snap);
 };
 $('#form').onsubmit=e=>{
   e.preventDefault();
@@ -517,8 +603,9 @@ $('#form').onsubmit=e=>{
     date:$('#f-date').value,rep:+$('#f-rep').value,alert:+$('#f-alert').value,ref:$('#f-ref').value.trim(),note:$('#f-note').value.trim()};
   if(!data.title||!data.date)return;
   localStorage.setItem('scadenze.alert',data.alert);
-  if(editId){Object.assign(items.find(x=>x.id===editId),data)}else items.push({id:uid(),done:false,...data});
-  save();dlg.close();render();
+  let target;
+  if(editId){target=items.find(x=>x.id===editId);Object.assign(target,data)}else{target={id:uid(),done:false,...data};items.push(target)}
+  save();dlg.close();render();pushItem(target);
 };
 
 /* demo */
