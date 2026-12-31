@@ -244,8 +244,8 @@ html,body{overflow-x:hidden}
     <label>Cosa scade?<select id="f-preset" required></select></label>
     <label id="titlebox" hidden>Nome<input id="f-title" maxlength="80" placeholder="Scrivi il nome della scadenza"></label>
     <div class="two">
-      <label>Data di scadenza<input id="f-date" type="date" required></label>
-      <label>Si ripete<select id="f-rep">
+      <label>Prossima scadenza<input id="f-date" type="date" required></label>
+      <label>Poi si ripete<select id="f-rep">
         <option value="0">Mai</option><option value="1">Ogni mese</option><option value="3">Ogni 3 mesi</option>
         <option value="6">Ogni 6 mesi</option><option value="12">Ogni anno</option><option value="24">Ogni 2 anni</option><option value="60">Ogni 5 anni</option>
       </select></label>
@@ -435,8 +435,16 @@ $('#f-preset').addEventListener('change',()=>{
   const v=$('#f-preset').value;syncTitle();
   if(v===CUSTOM){$('#f-title').focus();return}
   const c=document.querySelector('#f-cats input:checked').value;
-  const p=(PRESETS[c]||[]).find(x=>x[0]===v);if(p)$('#f-rep').value=p[1];
+  const p=(PRESETS[c]||[]).find(x=>x[0]===v);if(p){$('#f-rep').value=p[1];suggestDate()}
 });
+/* finché non scegli tu la data, la propone in base alla ripetizione */
+let dateTouched=false;
+function suggestDate(){
+  if(dateTouched)return;
+  $('#f-date').value=addMonths(iso(today()),+$('#f-rep').value||1);
+}
+$('#f-date').addEventListener('input',()=>dateTouched=true);
+$('#f-rep').addEventListener('change',suggestDate);
 function openDlg(it){
   editId=it?.id||null;delArmed=false;
   $('#dtitle').textContent=it?'Modifica scadenza':'Nuova scadenza';
@@ -446,7 +454,7 @@ function openDlg(it){
   fillPresets(c,it?(known?it.title:CUSTOM):'');
   $('#f-title').value=it&&!known?it.title:'';
   $('#f-date').value=it?.date||addMonths(iso(today()),1);
-  $('#f-rep').value=it?.rep||0;$('#f-ref').value=it?.ref||'';$('#f-note').value=it?.note||'';
+  $('#f-rep').value=it?.rep||0;dateTouched=!!it;$('#f-ref').value=it?.ref||'';$('#f-note').value=it?.note||'';
   const d=$('#del');d.hidden=!it;d.textContent='Elimina';
   dlg.showModal();
 }
